@@ -1,4 +1,5 @@
 bin/
 obj/
 Directory.Build.props
+viewer_local/
 local.env
