@@ -8,16 +8,18 @@ using UnityEngine.UI;
 
 namespace RandomCharacter
 {
-    // Adds a strip under the new-character customization panel with Height and Build sliders and a "Randomize"
-    // button. Randomize rolls body type, hair, beard, skin tone, hair tone and brightness through the panel's own
-    // controls (so preview and saved character agree), plus height, build and a Norse name.
-    // Height/build are visual only: they scale the player's model, never its collider, camera or movement.
-    [BepInPlugin("com.ctogle.randomcharacter", "RandomCharacter", "0.2.0")]
+    // Adds body-shape sliders and a "Randomize" button inside the new-character customization panel. Randomize rolls
+    // body type, hair, beard, skin tone, hair tone and brightness through the panel's own controls (so preview and
+    // saved character agree), every body-shape slider (Shape.Defs, shown or not) and an Old Norse name.
+    // Body shape is visual only: bones of the model are scaled, never the collider, camera or movement.
+    [BepInPlugin("com.ctogle.randomcharacter", "RandomCharacter", "0.3.0")]
     public class Plugin : BaseUnityPlugin
     {
         internal static readonly System.Random rng = new System.Random();
         static Button button;
-        internal static Slider heightSlider, buildSlider;
+        // slider positions 0..1 for every shape def (the panel shows some; Randomize rolls all), and the panel's sliders
+        internal static readonly float[] shapeT = new float[Shape.Defs.Length];
+        internal static readonly Slider[] shapeSliders = new Slider[Shape.Defs.Length];
 
         void Awake() => new Harmony("com.ctogle.randomcharacter").PatchAll();
 
@@ -29,8 +31,7 @@ namespace RandomCharacter
                 try
                 {
                     EnsureStrip(__instance);
-                    if (heightSlider != null) heightSlider.value = 0.5f;
-                    if (buildSlider != null) buildSlider.value = 0.5f;
+                    for (int i = 0; i < Shape.Defs.Length; i++) { shapeT[i] = Shape.Defs[i].Neutral; if (shapeSliders[i] != null) shapeSliders[i].value = shapeT[i]; }
                 }
                 catch (Exception e) { Debug.LogError("[RandomCharacter] " + e); }
             }
@@ -72,10 +73,11 @@ namespace RandomCharacter
 
             var rt = (RectTransform)go.transform; var srt = (RectTransform)src.transform;
             float bw = srt.rect.width, bh = srt.rect.height;
-            // inside the box: grow its background downward and lay out Height, Build (caption over slider, as in the
-            // box's own rows) and the button under the box's last row, which ends about 25 px above the box's bottom
-            const float pad = 10, row = 48, gap = 6, top = 4;
-            float rows = 2 * (row + gap) + bh;
+            // inside the box: grow its background downward and lay out the shape rows (caption left, slider right)
+            // and the button under the box's last row, which ends about 25 px above the box's bottom
+            const float pad = 10, row = 26, gap = 4, top = 4;
+            int nRows = 0; foreach (var d in Shape.Defs) if (d.InPanel) nRows++;
+            float rows = nRows * (row + gap) + 6 + bh;
             var holder = new GameObject("RandomizeRows", typeof(RectTransform), typeof(StripDriver));
             var trt = (RectTransform)holder.transform; trt.SetParent(bg.transform.parent, false);
             holder.GetComponent<StripDriver>().fs = fs;
@@ -85,8 +87,9 @@ namespace RandomCharacter
             bg.rectTransform.offsetMin -= new Vector2(0, extra);      // bottom edge down; top edge stays
 
             float y = 0;
-            heightSlider = SliderRow(trt, pc.m_hairLevel, font, "Height", y, row); y -= row + gap;
-            buildSlider = SliderRow(trt, pc.m_hairLevel, font, "Build", y, row); y -= row + gap;
+            for (int i = 0; i < Shape.Defs.Length; i++)
+                if (Shape.Defs[i].InPanel) { shapeSliders[i] = SliderRow(trt, pc.m_hairLevel, font, Shape.Defs[i].Name, y, row); y -= row + gap; }
+            y -= 6;
 
             rt.SetParent(trt, false);
             rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 1); rt.pivot = new Vector2(0.5f, 1);
@@ -96,7 +99,7 @@ namespace RandomCharacter
 
         static TMP_Text caption;
 
-        // a copy of the box's caption over a copy of its slider, centred, like the vanilla rows
+        // one row: a copy of the box's caption on the left, a copy of its slider on the right
         static Slider SliderRow(RectTransform parent, Slider template, TMP_Text font, string name, float y, float row)
         {
             if (template == null) return null;
@@ -105,22 +108,23 @@ namespace RandomCharacter
             else
             {
                 lab = new GameObject("x", typeof(RectTransform), typeof(TextMeshProUGUI));
-                var t0 = lab.GetComponent<TextMeshProUGUI>(); t0.alignment = TextAlignmentOptions.Center;
-                if (font != null) { t0.font = font.font; t0.fontSize = Mathf.Min(font.fontSize, 20); t0.color = font.color; }
+                var t0 = lab.GetComponent<TextMeshProUGUI>();
+                if (font != null) { t0.font = font.font; t0.color = font.color; }
             }
             lab.name = name + "Label";
             var lrt = (RectTransform)lab.transform; lrt.SetParent(parent, false);
-            lrt.anchorMin = lrt.anchorMax = new Vector2(0.5f, 1); lrt.pivot = new Vector2(0.5f, 1);
-            lrt.sizeDelta = new Vector2(240, 28); lrt.anchoredPosition = new Vector2(0, y);
-            lab.GetComponent<TMP_Text>().text = name;
+            lrt.anchorMin = lrt.anchorMax = new Vector2(0.5f, 1); lrt.pivot = new Vector2(0, 1);
+            lrt.sizeDelta = new Vector2(92, row); lrt.anchoredPosition = new Vector2(-122, y);
+            var tx = lab.GetComponent<TMP_Text>();
+            tx.text = name; tx.alignment = TextAlignmentOptions.MidlineLeft; tx.enableAutoSizing = false; tx.fontSize = Mathf.Min(tx.fontSize, 17);
 
             var sgo = Instantiate(template.gameObject);
             sgo.name = name + "Slider"; Scrub(sgo);
             var s = sgo.GetComponent<Slider>();
             s.onValueChanged = new Slider.SliderEvent(); s.minValue = 0; s.maxValue = 1; s.wholeNumbers = false; s.value = 0.5f;
             var srt = (RectTransform)sgo.transform; srt.SetParent(parent, false);
-            srt.anchorMin = srt.anchorMax = new Vector2(0.5f, 1); srt.pivot = new Vector2(0.5f, 1);
-            srt.sizeDelta = new Vector2(160, 20); srt.anchoredPosition = new Vector2(0, y - 28);
+            srt.anchorMin = srt.anchorMax = new Vector2(0.5f, 1); srt.pivot = new Vector2(0, 0.5f);
+            srt.sizeDelta = new Vector2(142, 20); srt.anchoredPosition = new Vector2(-26, y - row / 2);
             return s;
         }
 
@@ -150,9 +154,13 @@ namespace RandomCharacter
             if (!female) { int bi = Pick(beards, tier); if (bi >= 0) t.Method("SetBeard", new[] { typeof(int) }).GetValue(bi); }
 
             RollSlider(pc.m_skinHue); RollSlider(pc.m_hairTone); RollSlider(pc.m_hairLevel);
-            // body: centre-weighted, so most rolls are near average and the extremes are rare
-            if (heightSlider != null) heightSlider.value = Bell();
-            if (buildSlider != null) buildSlider.value = Bell();
+            // body: every shape def, centre-weighted around its neutral (factor 1), so the extremes are rare
+            for (int i = 0; i < Shape.Defs.Length; i++)
+            {
+                float u = Bell(), n = Shape.Defs[i].Neutral;
+                shapeT[i] = u < 0.5f ? Mathf.Lerp(0, n, u * 2) : Mathf.Lerp(n, 1, (u - 0.5f) * 2);
+                if (shapeSliders[i] != null) shapeSliders[i].value = shapeT[i];
+            }
 
             fs.m_csNewCharacterName.text = Names.Make(rng, female);
             if (fs.m_newCharacterError != null) fs.m_newCharacterError.SetActive(false);
@@ -231,55 +239,13 @@ namespace RandomCharacter
             if (fs == null || !fs.m_newCharacterPanel.activeInHierarchy) return;
             var p = fs.GetPreviewPlayer(); if (p == null) return;
             if (!dumped) { dumped = true; Skeleton(p); }
-            if (Plugin.heightSlider != null) p.m_customData[BodyShape.KeyH] = BodyShape.Fmt(BodyShape.H(Plugin.heightSlider.value));
-            if (Plugin.buildSlider != null) p.m_customData[BodyShape.KeyB] = BodyShape.Fmt(BodyShape.B(Plugin.buildSlider.value));
-        }
-    }
-
-    // Scales the model (Character.m_visual) from the feet: height on Y, build on X/Z. The owner's values come from its
-    // saved custom data and are published on its ZDO; everyone else reads them from the ZDO (1 if absent).
-    public class BodyShape : MonoBehaviour
-    {
-        public const string KeyH = "RandomCharacter.height", KeyB = "RandomCharacter.build";
-        public const float HMin = 0.92f, HMax = 1.08f, BMin = 0.88f, BMax = 1.12f;
-        static readonly int ZH = "RandomCharacter.height".GetStableHashCode(), ZB = "RandomCharacter.build".GetStableHashCode();
-        static readonly AccessTools.FieldRef<Character, GameObject> Visual = AccessTools.FieldRefAccess<Character, GameObject>("m_visual");
-
-        public static float H(float t) => Mathf.Lerp(HMin, HMax, t);
-        public static float B(float t) => Mathf.Lerp(BMin, BMax, t);
-        public static string Fmt(float v) => v.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture);
-
-        Player player; ZNetView nview; Vector3 baseScale; bool haveBase; float lastH = -1, lastB = -1;
-
-        void Awake() { player = GetComponent<Player>(); nview = GetComponent<ZNetView>(); }
-
-        void LateUpdate()
-        {
-            var vis = player != null ? Visual(player) : null; if (vis == null) return;
-            float h = 1, b = 1;
-            bool valid = nview != null && nview.IsValid();
-            if (!valid || nview.IsOwner())
+            var f = new float[Shape.Defs.Length];
+            for (int i = 0; i < f.Length; i++)
             {
-                h = Read(KeyH, HMin, HMax); b = Read(KeyB, BMin, BMax);
-                if (valid && (h != lastH || b != lastB)) { var z = nview.GetZDO(); z.Set(ZH, h); z.Set(ZB, b); }
+                if (Plugin.shapeSliders[i] != null) Plugin.shapeT[i] = Plugin.shapeSliders[i].value;
+                f[i] = Shape.Defs[i].Factor(Plugin.shapeT[i]);
             }
-            else
-            {
-                var z = nview.GetZDO();
-                h = Mathf.Clamp(z.GetFloat(ZH, 1), HMin, HMax); b = Mathf.Clamp(z.GetFloat(ZB, 1), BMin, BMax);
-            }
-            if (h == lastH && b == lastB) return;
-            if (!haveBase) { baseScale = vis.transform.localScale; haveBase = true; }
-            vis.transform.localScale = Vector3.Scale(baseScale, new Vector3(b, h, b));
-            lastH = h; lastB = b;
-        }
-
-        float Read(string key, float lo, float hi)
-        {
-            if (player.m_customData.TryGetValue(key, out var s) &&
-                float.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v))
-                return Mathf.Clamp(v, lo, hi);
-            return 1;
+            p.m_customData[Shape.Key] = Shape.Pack(f);
         }
     }
 }
