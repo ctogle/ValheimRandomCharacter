@@ -21,7 +21,17 @@ namespace RandomCharacter
         internal static readonly float[] shapeT = new float[Shape.Defs.Length];
         internal static readonly Slider[] shapeSliders = new Slider[Shape.Defs.Length];
 
-        void Awake() => new Harmony("com.ctogle.randomcharacter").PatchAll();
+        // the panel's "Body shape" checkbox: off = a vanilla character (no shape saved, Randomize leaves the body alone)
+        internal static BepInEx.Configuration.ConfigEntry<bool> ShapeOn;
+        static Toggle shapeToggle;
+        internal static readonly List<CanvasGroup> shapeDim = new List<CanvasGroup>();   // each shape row (caption + slider), faded when Body shape is off
+        static Button back;
+
+        void Awake()
+        {
+            ShapeOn = Config.Bind("General", "BodyShape", true, "The new-character panel's Body shape checkbox: off makes a vanilla character (no shape sliders, no shape saved).");
+            new Harmony("com.ctogle.randomcharacter").PatchAll();
+        }
 
         [HarmonyPatch(typeof(FejdStartup), nameof(FejdStartup.OnCharacterNew))]
         static class OnNew
@@ -30,7 +40,7 @@ namespace RandomCharacter
             {
                 try
                 {
-                    EnsureStrip(__instance);
+                    EnsureStrip(__instance); ClearHistory();
                     for (int i = 0; i < Shape.Defs.Length; i++) { shapeT[i] = Shape.Defs[i].Neutral; if (shapeSliders[i] != null) shapeSliders[i].value = shapeT[i]; }
                 }
                 catch (Exception e) { Debug.LogError("[RandomCharacter] " + e); }
@@ -73,34 +83,67 @@ namespace RandomCharacter
 
             var rt = (RectTransform)go.transform; var srt = (RectTransform)src.transform;
             float bw = srt.rect.width, bh = srt.rect.height;
-            // inside the box: grow its background downward and lay out the shape rows (caption left, slider right)
-            // and the button under the box's last row, which ends about 25 px above the box's bottom
-            const float pad = 10, row = 26, gap = 4, top = 4;
-            int nRows = 0; foreach (var d in Shape.Defs) if (d.InPanel) nRows++;
-            float rows = nRows * (row + gap) + 6 + bh;
+            // inside the box, under the vanilla rows and in their style (a caption above each slider): the Body shape
+            // checkbox, the panel's shape sliders in two columns, then Back | Randomize across the content width. The
+            // box's background grows down by our height, and the box moves up by half of it to stay centred.
             var holder = new GameObject("RandomizeRows", typeof(RectTransform), typeof(StripDriver));
             var trt = (RectTransform)holder.transform; trt.SetParent(bg.transform.parent, false);
             holder.GetComponent<StripDriver>().fs = fs;
             trt.anchorMin = new Vector2(0, 0); trt.anchorMax = new Vector2(1, 0); trt.pivot = new Vector2(0.5f, 1);
-            trt.sizeDelta = new Vector2(0, rows); trt.anchoredPosition = new Vector2(0, top);
-            float extra = rows - top + pad;
-            bg.rectTransform.offsetMin -= new Vector2(0, extra);      // bottom edge down; top edge stays
+            // the vanilla geometry, in our frame: the content's left edge and width (the caption's), the slider's height,
+            // the toggle's size
+            Rect M(Component c)
+            {
+                var w = new Vector3[4]; ((RectTransform)c.transform).GetWorldCorners(w);
+                Vector3 a0 = trt.InverseTransformPoint(w[0]), b0 = trt.InverseTransformPoint(w[2]);
+                return Rect.MinMaxRect(a0.x, a0.y, b0.x, b0.y);
+            }
+            var hs = M(pc.m_hairLevel); float sh = hs.height;
+            float left = -120, width = 240;
+            if (caption != null) { var hc = M(caption); left = hc.xMin; width = hc.width; }
+            float tw = 101, th = 20;
+            if (pc.m_maleToggle != null) { var ht = M(pc.m_maleToggle); tw = ht.width; th = ht.height; }
 
-            float y = 0;
-            for (int i = 0; i < Shape.Defs.Length; i++)
-                if (Shape.Defs[i].InPanel) { shapeSliders[i] = SliderRow(trt, pc.m_hairLevel, font, Shape.Defs[i].Name, y, row); y -= row + gap; }
-            y -= 6;
+            const float pad = 14, colGap = 16, capH = 24, rowGap = 12, btnGap = 10;
+            float colW = (width - colGap) / 2, cell = capH + sh + rowGap;
+            var shown = new List<int>(); for (int i = 0; i < Shape.Defs.Length; i++) if (Shape.Defs[i].InPanel) shown.Add(i);
+            int gridRows = (shown.Count + 1) / 2;
+            float rows = pad + th + pad + gridRows * cell + btnGap + bh + 4;
+            // our top at the box's bottom (the vanilla rows end ~25px above it); the background grows by our height + a margin
+            trt.sizeDelta = new Vector2(0, rows); trt.anchoredPosition = Vector2.zero;
+            bg.rectTransform.offsetMin -= new Vector2(0, rows + pad);   // bottom edge down; top edge stays
+            ((RectTransform)bg.transform.parent).anchoredPosition += new Vector2(0, (rows + pad) / 2);
 
+            float y = -pad;
+            shapeToggle = ToggleRow(trt, pc.m_maleToggle, "Body shape", -tw / 2, y, tw, th);
+            y -= th + pad;
+            for (int k = 0; k < shown.Count; k++)
+            {
+                int i = shown[k]; float x = left + (k % 2) * (colW + colGap), yy = y - (k / 2) * cell;
+                shapeSliders[i] = SliderRow(trt, pc.m_hairLevel, font, Shape.Defs[i].Name, x, yy, colW, capH, sh);
+            }
+            y -= gridRows * cell + btnGap - rowGap;
+
+            // Back (the character before the last Randomize; a stack: each click undoes one more) | Randomize
+            float backW = (width - btnGap) * 0.4f, randW = width - btnGap - backW;
             rt.SetParent(trt, false);
-            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 1); rt.pivot = new Vector2(0.5f, 1);
-            rt.sizeDelta = new Vector2(bw, bh); rt.anchoredPosition = new Vector2(0, y);
-            Debug.Log($"[RandomCharacter] rows in {Path(trt.parent)}; background {Path(bg.transform)} now {bg.rectTransform.rect.width:0}x{bg.rectTransform.rect.height:0} (+{extra:0})");
+            rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 1); rt.pivot = new Vector2(0, 1);
+            rt.sizeDelta = new Vector2(randW, bh); rt.anchoredPosition = new Vector2(left + backW + btnGap, y);
+            var bgo = Instantiate(src.gameObject, trt); bgo.name = "RandomizeBackButton"; Scrub(bgo);
+            back = bgo.GetComponent<Button>();
+            back.onClick = new Button.ButtonClickedEvent();
+            back.onClick.AddListener(() => { try { Back(fs); } catch (Exception e) { Debug.LogError("[RandomCharacter] " + e); } });
+            foreach (var t in bgo.GetComponentsInChildren<TMP_Text>(true)) t.text = "Back";
+            var brt = (RectTransform)bgo.transform;
+            brt.anchorMin = brt.anchorMax = new Vector2(0.5f, 1); brt.pivot = new Vector2(0, 1);
+            brt.sizeDelta = new Vector2(backW, bh); brt.anchoredPosition = new Vector2(left, y);
+            back.interactable = false;
         }
 
         static TMP_Text caption;
 
-        // one row: a copy of the box's caption on the left, a copy of its slider on the right
-        static Slider SliderRow(RectTransform parent, Slider template, TMP_Text font, string name, float y, float row)
+        // one cell of the grid: a copy of the box's caption, a copy of its slider under it, both the column's width
+        static Slider SliderRow(RectTransform parent, Slider template, TMP_Text font, string name, float x, float y, float w, float capH, float sh)
         {
             if (template == null) return null;
             GameObject lab;
@@ -114,18 +157,35 @@ namespace RandomCharacter
             lab.name = name + "Label";
             var lrt = (RectTransform)lab.transform; lrt.SetParent(parent, false);
             lrt.anchorMin = lrt.anchorMax = new Vector2(0.5f, 1); lrt.pivot = new Vector2(0, 1);
-            lrt.sizeDelta = new Vector2(92, row); lrt.anchoredPosition = new Vector2(-122, y);
+            lrt.sizeDelta = new Vector2(w, capH); lrt.anchoredPosition = new Vector2(x, y);
             var tx = lab.GetComponent<TMP_Text>();
-            tx.text = name; tx.alignment = TextAlignmentOptions.MidlineLeft; tx.enableAutoSizing = false; tx.fontSize = Mathf.Min(tx.fontSize, 17);
+            tx.text = name; tx.alignment = TextAlignmentOptions.BottomLeft;
+            shapeDim.Add(lab.AddComponent<CanvasGroup>());
 
             var sgo = Instantiate(template.gameObject);
             sgo.name = name + "Slider"; Scrub(sgo);
             var s = sgo.GetComponent<Slider>();
             s.onValueChanged = new Slider.SliderEvent(); s.minValue = 0; s.maxValue = 1; s.wholeNumbers = false; s.value = 0.5f;
             var srt = (RectTransform)sgo.transform; srt.SetParent(parent, false);
-            srt.anchorMin = srt.anchorMax = new Vector2(0.5f, 1); srt.pivot = new Vector2(0, 0.5f);
-            srt.sizeDelta = new Vector2(142, 20); srt.anchoredPosition = new Vector2(-26, y - row / 2);
+            srt.anchorMin = srt.anchorMax = new Vector2(0.5f, 1); srt.pivot = new Vector2(0, 1);
+            srt.sizeDelta = new Vector2(w, sh); srt.anchoredPosition = new Vector2(x, y - capH - 2);
+            shapeDim.Add(sgo.AddComponent<CanvasGroup>());
             return s;
+        }
+
+        // the Body shape checkbox: a copy of the panel's own toggle (out of its male / female group), its own label
+        static Toggle ToggleRow(RectTransform parent, Toggle template, string name, float x, float y, float w, float h)
+        {
+            if (template == null) return null;
+            var go = Instantiate(template.gameObject); go.name = "BodyShapeToggle"; Scrub(go);
+            var tg = go.GetComponent<Toggle>();
+            tg.group = null; tg.onValueChanged = new Toggle.ToggleEvent(); tg.isOn = ShapeOn.Value;
+            tg.onValueChanged.AddListener(v => ShapeOn.Value = v);
+            foreach (var t in go.GetComponentsInChildren<TMP_Text>(true)) t.text = name;
+            var grt = (RectTransform)go.transform; grt.SetParent(parent, false);
+            grt.anchorMin = grt.anchorMax = new Vector2(0.5f, 1); grt.pivot = new Vector2(0, 1);
+            grt.sizeDelta = new Vector2(w, h); grt.anchoredPosition = new Vector2(x, y);
+            return tg;
         }
 
         static void Scrub(GameObject go)
@@ -135,10 +195,42 @@ namespace RandomCharacter
                 if (c != null && c.GetType().Name == "Localize") DestroyImmediate(c);
         }
 
+        // what Randomize changes, as it was before each click (Back pops one)
+        sealed class Snap { public bool Female; public string Hair, Beard, Name; public float Skin, Tone, Level; public float[] Shape; }
+        static readonly Stack<Snap> history = new Stack<Snap>();
+        internal static void ClearHistory() { history.Clear(); if (back != null) back.interactable = false; }
+
+        static Snap Take(FejdStartup fs, PlayerCustomizaton pc)
+        {
+            var p = fs.GetPreviewPlayer();
+            return new Snap { Female = pc.m_femaleToggle != null && pc.m_femaleToggle.isOn, Hair = p?.GetHair(), Beard = p?.GetBeard(), Name = fs.m_csNewCharacterName.text,
+                              Skin = pc.m_skinHue != null ? pc.m_skinHue.value : 0, Tone = pc.m_hairTone != null ? pc.m_hairTone.value : 0, Level = pc.m_hairLevel != null ? pc.m_hairLevel.value : 0,
+                              Shape = (float[])shapeT.Clone() };
+        }
+
+        static void Back(FejdStartup fs)
+        {
+            var pc = fs.m_newCharacterPanel.GetComponentInChildren<PlayerCustomizaton>(true);
+            if (pc == null || history.Count == 0) return;
+            var s = history.Pop();
+            if (pc.m_maleToggle != null) pc.m_maleToggle.isOn = !s.Female;
+            if (pc.m_femaleToggle != null) pc.m_femaleToggle.isOn = s.Female;
+            pc.SetPlayerModel(s.Female ? 1 : 0);
+            var p = fs.GetPreviewPlayer();
+            if (p != null) { if (s.Hair != null) p.SetHair(s.Hair); if (s.Beard != null) p.SetBeard(s.Beard); }
+            if (pc.m_skinHue != null) pc.m_skinHue.value = s.Skin;
+            if (pc.m_hairTone != null) pc.m_hairTone.value = s.Tone;
+            if (pc.m_hairLevel != null) pc.m_hairLevel.value = s.Level;
+            for (int i = 0; i < shapeT.Length; i++) { shapeT[i] = s.Shape[i]; if (shapeSliders[i] != null) shapeSliders[i].value = s.Shape[i]; }
+            fs.m_csNewCharacterName.text = s.Name;
+            if (back != null) back.interactable = history.Count > 0;
+        }
+
         static void Roll(FejdStartup fs)
         {
             var pc = fs.m_newCharacterPanel.GetComponentInChildren<PlayerCustomizaton>(true);
             if (pc == null) { Debug.LogWarning("[RandomCharacter] no customization panel"); return; }
+            history.Push(Take(fs, pc)); if (back != null) back.interactable = true;
             var t = Traverse.Create(pc);
             t.Method("LoadHair").GetValue();
 
@@ -155,6 +247,7 @@ namespace RandomCharacter
 
             RollSlider(pc.m_skinHue); RollSlider(pc.m_hairTone); RollSlider(pc.m_hairLevel);
             // body: every shape def, centre-weighted around its neutral (factor 1), so the extremes are rare
+            if (ShapeOn.Value)
             for (int i = 0; i < Shape.Defs.Length; i++)
             {
                 float u = Bell(), n = Shape.Defs[i].Neutral;
@@ -216,29 +309,18 @@ namespace RandomCharacter
     public class StripDriver : MonoBehaviour
     {
         public FejdStartup fs;
-        static bool dumped;
 
-        // one-off: the player model's bone hierarchy (local position/rotation/scale) and its Animator setup
-        static void Skeleton(Player p)
-        {
-            var an = p.GetComponentInChildren<Animator>();
-            var sb = new System.Text.StringBuilder("[RandomCharacter] skeleton: animator " + (an != null ? $"{an.name} human {an.isHuman} avatar {(an.avatar != null ? an.avatar.name : "none")} rootMotion {an.applyRootMotion}" : "none") + "\n");
-            foreach (var smr in p.GetComponentsInChildren<SkinnedMeshRenderer>(true))
-                sb.Append($"  smr {smr.name} root {(smr.rootBone != null ? smr.rootBone.name : "-")} bones {smr.bones.Length} verts {(smr.sharedMesh != null ? smr.sharedMesh.vertexCount : 0)}\n");
-            void Walk(Transform t, int d)
-            {
-                if (d > 14) return;
-                sb.Append(new string(' ', 2 * d)).Append(t.name).Append($" p{t.localPosition.ToString("F3")} r{t.localEulerAngles.ToString("F0")} s{t.localScale.ToString("F2")}\n");
-                foreach (Transform c in t) Walk(c, d + 1);
-            }
-            Walk(p.transform, 0);
-            Debug.Log(sb.ToString());
-        }
         void Update()
         {
             if (fs == null || !fs.m_newCharacterPanel.activeInHierarchy) return;
             var p = fs.GetPreviewPlayer(); if (p == null) return;
-            if (!dumped) { dumped = true; Skeleton(p); }
+            bool on = Plugin.ShapeOn.Value;
+            for (int i = 0; i < Shape.Defs.Length; i++)
+                if (Plugin.shapeSliders[i] != null)
+                    Plugin.shapeSliders[i].interactable = on;
+            // off: the rows faded and locked, their values kept (on brings them back), nothing saved (a vanilla character)
+            foreach (var cg in Plugin.shapeDim) if (cg != null) cg.alpha = on ? 1f : 0.25f;
+            if (!on) { p.m_customData.Remove(Shape.Key); return; }
             var f = new float[Shape.Defs.Length];
             for (int i = 0; i < f.Length; i++)
             {
