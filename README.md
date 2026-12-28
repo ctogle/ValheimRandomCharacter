@@ -2,7 +2,7 @@
 
 Adds a Randomize button and body-shape sliders to Valheim's new-character screen.
 
-![The new-character panel with RandomCharacter's rows](screenshots/panel.png)
+![The new-character panel with RandomCharacter's rows](https://raw.githubusercontent.com/ctogle/ValheimRandomCharacter/master/screenshots/panel.png)
 
 ## Features
 - **Randomize** rolls body type, hair, beard, skin and hair colour, body shape, and an Old Norse name. Names come from attested saga and rune-stone names; some are recombined from two real names, and some get a patronymic.
