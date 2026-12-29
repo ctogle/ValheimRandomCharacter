@@ -25,7 +25,7 @@ namespace RandomCharacter
         internal static BepInEx.Configuration.ConfigEntry<bool> ShapeOn;
         static Toggle shapeToggle;
         internal static readonly List<CanvasGroup> shapeDim = new List<CanvasGroup>();   // each shape row (caption + slider), faded when Body shape is off
-        static Button back;
+        static Button back, fwd;
 
         void Awake()
         {
@@ -104,11 +104,11 @@ namespace RandomCharacter
             float tw = 101, th = 20;
             if (pc.m_maleToggle != null) { var ht = M(pc.m_maleToggle); tw = ht.width; th = ht.height; }
 
-            const float pad = 14, colGap = 16, capH = 24, rowGap = 12, btnGap = 10;
+            const float sliderGap = 10, pad = 14, colGap = 16, capH = 24, rowGap = 12, btnGap = 10;
             float colW = (width - colGap) / 2, cell = capH + sh + rowGap;
             var shown = new List<int>(); for (int i = 0; i < Shape.Defs.Length; i++) if (Shape.Defs[i].InPanel) shown.Add(i);
             int gridRows = (shown.Count + 1) / 2;
-            float rows = pad + th + pad + gridRows * cell + btnGap + bh + 4;
+            float rows = pad + th + pad + gridRows * cell + btnGap + sliderGap + bh + 4;
             // our top at the box's bottom (the vanilla rows end ~25px above it); the background grows by our height + a margin
             trt.sizeDelta = new Vector2(0, rows); trt.anchoredPosition = Vector2.zero;
             bg.rectTransform.offsetMin -= new Vector2(0, rows + pad);   // bottom edge down; top edge stays
@@ -122,22 +122,29 @@ namespace RandomCharacter
                 int i = shown[k]; float x = left + (k % 2) * (colW + colGap), yy = y - (k / 2) * cell;
                 shapeSliders[i] = SliderRow(trt, pc.m_hairLevel, font, Shape.Defs[i].Name, x, yy, colW, capH, sh);
             }
-            y -= gridRows * cell + btnGap - rowGap;
+            y -= gridRows * cell + btnGap + sliderGap - rowGap;
 
-            // Back (the character before the last Randomize; a stack: each click undoes one more) | Randomize
-            float backW = (width - btnGap) * 0.4f, randW = width - btnGap - backW;
+            // [<] Randomize [>]: the arrows step through the rolled characters; Randomize drops any ahead of the current one
+            float aw = bh, randW = width - 2 * (aw + btnGap);
             rt.SetParent(trt, false);
             rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 1); rt.pivot = new Vector2(0, 1);
-            rt.sizeDelta = new Vector2(randW, bh); rt.anchoredPosition = new Vector2(left + backW + btnGap, y);
-            var bgo = Instantiate(src.gameObject, trt); bgo.name = "RandomizeBackButton"; Scrub(bgo);
-            back = bgo.GetComponent<Button>();
-            back.onClick = new Button.ButtonClickedEvent();
-            back.onClick.AddListener(() => { try { Back(fs); } catch (Exception e) { Debug.LogError("[RandomCharacter] " + e); } });
-            foreach (var t in bgo.GetComponentsInChildren<TMP_Text>(true)) t.text = "Back";
-            var brt = (RectTransform)bgo.transform;
-            brt.anchorMin = brt.anchorMax = new Vector2(0.5f, 1); brt.pivot = new Vector2(0, 1);
-            brt.sizeDelta = new Vector2(backW, bh); brt.anchoredPosition = new Vector2(left, y);
-            back.interactable = false;
+            rt.sizeDelta = new Vector2(randW, bh); rt.anchoredPosition = new Vector2(left + aw + btnGap, y);
+            back = Arrow(src, trt, fs, "RandomizeBackButton", "<", -1, left, y, aw, bh);
+            fwd = Arrow(src, trt, fs, "RandomizeForwardButton", ">", 1, left + width - aw, y, aw, bh);
+            Refresh();
+        }
+
+        static Button Arrow(Button src, Transform parent, FejdStartup fs, string name, string label, int dir, float x, float y, float w, float h)
+        {
+            var go = Instantiate(src.gameObject, parent); go.name = name; Scrub(go);
+            var b = go.GetComponent<Button>();
+            b.onClick = new Button.ButtonClickedEvent();
+            b.onClick.AddListener(() => { try { Step(fs, dir); } catch (Exception e) { Debug.LogError("[RandomCharacter] " + e); } });
+            foreach (var t in go.GetComponentsInChildren<TMP_Text>(true)) t.text = label;
+            var r = (RectTransform)go.transform;
+            r.anchorMin = r.anchorMax = new Vector2(0.5f, 1); r.pivot = new Vector2(0, 1);
+            r.sizeDelta = new Vector2(w, h); r.anchoredPosition = new Vector2(x, y);
+            return b;
         }
 
         static TMP_Text caption;
@@ -195,10 +202,16 @@ namespace RandomCharacter
                 if (c != null && c.GetType().Name == "Localize") DestroyImmediate(c);
         }
 
-        // what Randomize changes, as it was before each click (Back pops one)
+        // what Randomize changes: the starting character, then each rolled one; cur = the one shown
         sealed class Snap { public bool Female; public string Hair, Beard, Name; public float Skin, Tone, Level; public float[] Shape; }
-        static readonly Stack<Snap> history = new Stack<Snap>();
-        internal static void ClearHistory() { history.Clear(); if (back != null) back.interactable = false; }
+        static readonly List<Snap> history = new List<Snap>();
+        static int cur = -1;
+        internal static void ClearHistory() { history.Clear(); cur = -1; Refresh(); }
+        static void Refresh()
+        {
+            if (back != null) back.interactable = cur > 0;
+            if (fwd != null) fwd.interactable = cur < history.Count - 1;
+        }
 
         static Snap Take(FejdStartup fs, PlayerCustomizaton pc)
         {
@@ -208,11 +221,12 @@ namespace RandomCharacter
                               Shape = (float[])shapeT.Clone() };
         }
 
-        static void Back(FejdStartup fs)
+        static void Step(FejdStartup fs, int dir)
         {
             var pc = fs.m_newCharacterPanel.GetComponentInChildren<PlayerCustomizaton>(true);
-            if (pc == null || history.Count == 0) return;
-            var s = history.Pop();
+            int to = cur + dir;
+            if (pc == null || to < 0 || to >= history.Count) return;
+            cur = to; var s = history[cur];
             if (pc.m_maleToggle != null) pc.m_maleToggle.isOn = !s.Female;
             if (pc.m_femaleToggle != null) pc.m_femaleToggle.isOn = s.Female;
             pc.SetPlayerModel(s.Female ? 1 : 0);
@@ -223,14 +237,21 @@ namespace RandomCharacter
             if (pc.m_hairLevel != null) pc.m_hairLevel.value = s.Level;
             for (int i = 0; i < shapeT.Length; i++) { shapeT[i] = s.Shape[i]; if (shapeSliders[i] != null) shapeSliders[i].value = s.Shape[i]; }
             fs.m_csNewCharacterName.text = s.Name;
-            if (back != null) back.interactable = history.Count > 0;
+            Refresh();
         }
 
         static void Roll(FejdStartup fs)
         {
             var pc = fs.m_newCharacterPanel.GetComponentInChildren<PlayerCustomizaton>(true);
             if (pc == null) { Debug.LogWarning("[RandomCharacter] no customization panel"); return; }
-            history.Push(Take(fs, pc)); if (back != null) back.interactable = true;
+            if (history.Count == 0) { history.Add(Take(fs, pc)); cur = 0; }
+            else if (cur < history.Count - 1) history.RemoveRange(cur + 1, history.Count - cur - 1);
+            RollRaw(fs, pc);
+            history.Add(Take(fs, pc)); cur = history.Count - 1; Refresh();
+        }
+
+        static void RollRaw(FejdStartup fs, PlayerCustomizaton pc)
+        {
             var t = Traverse.Create(pc);
             t.Method("LoadHair").GetValue();
 
