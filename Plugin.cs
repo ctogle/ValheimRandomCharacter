@@ -12,7 +12,7 @@ namespace RandomCharacter
     // body type, hair, beard, skin tone, hair tone and brightness through the panel's own controls (so preview and
     // saved character agree), every body-shape slider (Shape.Defs, shown or not) and an Old Norse name.
     // Body shape is visual only: bones of the model are scaled, never the collider, camera or movement.
-    [BepInPlugin("com.ctogle.randomcharacter", "RandomCharacter", "0.3.0")]
+    [BepInPlugin("com.ctogle.randomcharacter", "RandomCharacter", "1.0.0")]
     public class Plugin : BaseUnityPlugin
     {
         internal static readonly System.Random rng = new System.Random();

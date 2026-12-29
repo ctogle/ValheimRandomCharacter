@@ -4,7 +4,7 @@ schemaVersion = "0.0.1"
 [package]
 namespace = "ctogle"
 name = "RandomCharacter"
-versionNumber = "0.3.0"
+versionNumber = "1.0.0"
 description = "A Randomize button and body-shape sliders on the new-character screen."
 websiteUrl = "https://github.com/ctogle/ValheimRandomCharacter"
 containsNsfwContent = false
