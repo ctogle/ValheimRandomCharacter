@@ -226,6 +226,7 @@ namespace RandomCharacter
             var pc = fs.m_newCharacterPanel.GetComponentInChildren<PlayerCustomizaton>(true);
             int to = cur + dir;
             if (pc == null || to < 0 || to >= history.Count) return;
+            history[cur] = Take(fs, pc);   // keep any edits made to the character we're leaving
             cur = to; var s = history[cur];
             if (pc.m_maleToggle != null) pc.m_maleToggle.isOn = !s.Female;
             if (pc.m_femaleToggle != null) pc.m_femaleToggle.isOn = s.Female;
@@ -245,7 +246,7 @@ namespace RandomCharacter
             var pc = fs.m_newCharacterPanel.GetComponentInChildren<PlayerCustomizaton>(true);
             if (pc == null) { Debug.LogWarning("[RandomCharacter] no customization panel"); return; }
             if (history.Count == 0) { history.Add(Take(fs, pc)); cur = 0; }
-            else if (cur < history.Count - 1) history.RemoveRange(cur + 1, history.Count - cur - 1);
+            else { history[cur] = Take(fs, pc); if (cur < history.Count - 1) history.RemoveRange(cur + 1, history.Count - cur - 1); }
             RollRaw(fs, pc);
             history.Add(Take(fs, pc)); cur = history.Count - 1; Refresh();
         }
